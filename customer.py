@@ -43,9 +43,19 @@ class Customer:
         if self.is_group_leader:
             base_score += 5
         
-        # Larger groups get slightly higher priority
+        # Larger groups get higher priority (but with diminishing returns)
         if self.group_size > 1:
-            base_score += min(self.group_size - 1, 3)
+            # More significant bonus for larger groups
+            group_bonus = min(self.group_size * 2, 8)
+            base_score += group_bonus
+        
+        # Bonus for customers with specific preferences (easier to satisfy)
+        if self.seat_preference != SeatPreference.NO_PREFERENCE:
+            base_score += 2
+        
+        # Additional bonus for window preference (most popular)
+        if self.seat_preference == SeatPreference.WINDOW:
+            base_score += 1
         
         return base_score
     

@@ -63,17 +63,23 @@ class SeatAssignmentEngine:
             "algorithm_used": algorithm
         }
         
-        # Assign seats
+        # Assign seats with improved fallback strategies
         for group_id, group_customers in groups.items():
             if group_id is None:
-                # Individual customer
-                customer = group_customers[0]
-                success = self._assign_individual(customer)
-                if success:
-                    stats["individuals_assigned"] += 1
-                    stats["assigned_customers"] += 1
-                else:
-                    stats["unassigned_customers"] += 1
+                # Individual customers - process ALL of them
+                for customer in group_customers:
+                    success = self._assign_individual(customer)
+                    if success:
+                        stats["individuals_assigned"] += 1
+                        stats["assigned_customers"] += 1
+                    else:
+                        # Try fallback strategies for unassigned individual
+                        success = self._try_fallback_assignment(customer)
+                        if success:
+                            stats["individuals_assigned"] += 1
+                            stats["assigned_customers"] += 1
+                        else:
+                            stats["unassigned_customers"] += 1
             else:
                 # Group assignment
                 success = self._assign_group(group_customers)
@@ -81,13 +87,20 @@ class SeatAssignmentEngine:
                     stats["groups_assigned"] += 1
                     stats["assigned_customers"] += len(group_customers)
                 else:
-                    # Try individual assignment for group members
+                    # Try individual assignment for group members with fallbacks
                     for customer in group_customers:
-                        if self._assign_individual(customer):
+                        success = self._assign_individual(customer)
+                        if success:
                             stats["individuals_assigned"] += 1
                             stats["assigned_customers"] += 1
                         else:
-                            stats["unassigned_customers"] += 1
+                            # Try fallback strategies
+                            success = self._try_fallback_assignment(customer)
+                            if success:
+                                stats["individuals_assigned"] += 1
+                                stats["assigned_customers"] += 1
+                            else:
+                                stats["unassigned_customers"] += 1
         
         # Calculate preference match statistics
         stats.update(self._calculate_preference_stats())
@@ -169,6 +182,51 @@ class SeatAssignmentEngine:
             })
         
         return success
+    
+    def _try_fallback_assignment(self, customer: Customer) -> bool:
+        """Try various fallback strategies to assign a seat to an unassigned customer"""
+        # Strategy 1: Try to find any available seat (ignoring preferences)
+        available_seats = self.airplane.get_available_seats()
+        if available_seats:
+            # Choose the best available seat
+            best_seat = self.airplane._select_best_seat(available_seats, customer)
+            if best_seat:
+                row, seat = best_seat
+                success = self.airplane.assign_seat(customer, row, seat)
+                if success:
+                    # Log the assignment
+                    self.assignment_log.append({
+                        "customer_id": customer.customer_id,
+                        "name": customer.name,
+                        "group_id": customer.group_id,
+                        "row": row,
+                        "seat": seat,
+                        "seat_type": self.airplane.seat_types[row, seat].value,
+                        "preference_met": self._check_preference_match(customer, row, seat),
+                        "assignment_type": "fallback"
+                    })
+                    return True
+        
+        # Strategy 2: Try to find seats in less preferred areas (back rows)
+        for row in range(self.airplane.rows - 1, -1, -1):
+            for seat in range(self.airplane.seats_per_row):
+                if self.airplane.seat_matrix[row, seat] == 0:
+                    success = self.airplane.assign_seat(customer, row, seat)
+                    if success:
+                        # Log the assignment
+                        self.assignment_log.append({
+                            "customer_id": customer.customer_id,
+                            "name": customer.name,
+                            "group_id": customer.group_id,
+                            "row": row,
+                            "seat": seat,
+                            "seat_type": self.airplane.seat_types[row, seat].value,
+                            "preference_met": self._check_preference_match(customer, row, seat),
+                            "assignment_type": "fallback"
+                        })
+                        return True
+        
+        return False
     
     def _check_preference_match(self, customer: Customer, row: int, seat: int) -> bool:
         """Check if the assigned seat matches customer preference"""

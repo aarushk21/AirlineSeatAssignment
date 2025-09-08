@@ -111,7 +111,7 @@ class Airplane:
         group_size = len(group_customers)
         group_id = group_customers[0].group_id
         
-        # Try to find consecutive seats in the same row
+        # Strategy 1: Try to find consecutive seats in the same row
         for row in range(self.rows):
             for start_seat in range(self.seats_per_row - group_size + 1):
                 # Check if all seats in this range are available
@@ -121,7 +121,63 @@ class Airplane:
                         self.assign_seat(customer, row, start_seat + i)
                     return True
         
-        # If no consecutive seats found, assign individually
+        # Strategy 2: Try to find seats in adjacent rows (for larger groups)
+        if group_size > 2:
+            for start_row in range(self.rows - 1):
+                for start_seat in range(self.seats_per_row):
+                    # Try to assign group members in adjacent rows
+                    assigned_count = 0
+                    temp_assignments = []
+                    
+                    for i, customer in enumerate(group_customers):
+                        row = start_row + (i // 2)  # Alternate between rows
+                        seat = start_seat + (i % 2)  # Alternate between seats
+                        
+                        if (row < self.rows and seat < self.seats_per_row and 
+                            self.seat_matrix[row, seat] == 0):
+                            temp_assignments.append((customer, row, seat))
+                            assigned_count += 1
+                        else:
+                            break
+                    
+                    # If we can assign all group members, commit the assignments
+                    if assigned_count == group_size:
+                        for customer, row, seat in temp_assignments:
+                            self.assign_seat(customer, row, seat)
+                        return True
+        
+        # Strategy 3: Try to find seats as close together as possible
+        available_seats = self.get_available_seats()
+        if len(available_seats) >= group_size:
+            # Sort available seats by row, then by seat for better grouping
+            available_seats.sort(key=lambda x: (x[0], x[1]))
+            
+            # Try to find seats that are as close together as possible
+            best_assignment = None
+            min_distance = float('inf')
+            
+            for i in range(len(available_seats) - group_size + 1):
+                candidate_seats = available_seats[i:i + group_size]
+                
+                # Calculate total distance between seats
+                total_distance = 0
+                for j in range(len(candidate_seats) - 1):
+                    row1, seat1 = candidate_seats[j]
+                    row2, seat2 = candidate_seats[j + 1]
+                    distance = abs(row2 - row1) + abs(seat2 - seat1)
+                    total_distance += distance
+                
+                if total_distance < min_distance:
+                    min_distance = total_distance
+                    best_assignment = candidate_seats
+            
+            if best_assignment:
+                for i, customer in enumerate(group_customers):
+                    row, seat = best_assignment[i]
+                    self.assign_seat(customer, row, seat)
+                return True
+        
+        # Strategy 4: If all else fails, assign individually but try to keep preferences
         for customer in group_customers:
             self._assign_individual_seat(customer)
         
@@ -129,20 +185,83 @@ class Airplane:
     
     def _assign_individual_seat(self, customer: Customer) -> bool:
         """Assign a single seat to a customer based on their preferences"""
-        # First try to find a seat matching their preference
+        # Strategy 1: Try to find a seat matching their exact preference
         preferred_seats = self.get_available_seats(customer.seat_preference)
         
         if preferred_seats:
-            row, seat = preferred_seats[0]  # Take the first available preferred seat
+            # Choose the best seat based on multiple criteria
+            best_seat = self._select_best_seat(preferred_seats, customer)
+            row, seat = best_seat
             return self.assign_seat(customer, row, seat)
         
-        # If no preferred seats available, assign any available seat
+        # Strategy 2: If no exact preference match, try alternative preferences
+        alternative_preferences = self._get_alternative_preferences(customer.seat_preference)
+        
+        for alt_preference in alternative_preferences:
+            alt_seats = self.get_available_seats(alt_preference)
+            if alt_seats:
+                best_seat = self._select_best_seat(alt_seats, customer)
+                row, seat = best_seat
+                return self.assign_seat(customer, row, seat)
+        
+        # Strategy 3: If no preferred seats available, assign any available seat
         available_seats = self.get_available_seats()
         if available_seats:
-            row, seat = available_seats[0]
+            best_seat = self._select_best_seat(available_seats, customer)
+            row, seat = best_seat
             return self.assign_seat(customer, row, seat)
         
         return False
+    
+    def _get_alternative_preferences(self, preference: SeatPreference) -> List[SeatPreference]:
+        """Get alternative preferences based on the original preference"""
+        if preference == SeatPreference.WINDOW:
+            return [SeatPreference.AISLE, SeatPreference.MIDDLE, SeatPreference.NO_PREFERENCE]
+        elif preference == SeatPreference.AISLE:
+            return [SeatPreference.WINDOW, SeatPreference.MIDDLE, SeatPreference.NO_PREFERENCE]
+        elif preference == SeatPreference.MIDDLE:
+            return [SeatPreference.AISLE, SeatPreference.WINDOW, SeatPreference.NO_PREFERENCE]
+        else:
+            return [SeatPreference.WINDOW, SeatPreference.AISLE, SeatPreference.MIDDLE]
+    
+    def _select_best_seat(self, available_seats: List[Tuple[int, int]], customer: Customer) -> Tuple[int, int]:
+        """Select the best seat from available options based on multiple criteria"""
+        if not available_seats:
+            return None
+        
+        # Score each seat based on multiple factors
+        scored_seats = []
+        
+        for row, seat in available_seats:
+            score = 0
+            
+            # Factor 1: Row preference (prefer front rows)
+            score += (self.rows - row) * 2
+            
+            # Factor 2: Seat type preference
+            seat_type = self.seat_types[row, seat]
+            if customer.seat_preference != SeatPreference.NO_PREFERENCE:
+                if self._matches_preference(row, seat, customer.seat_preference):
+                    score += 10
+                else:
+                    # Check if it's an alternative preference
+                    alt_prefs = self._get_alternative_preferences(customer.seat_preference)
+                    if any(self._matches_preference(row, seat, alt_pref) for alt_pref in alt_prefs[:2]):
+                        score += 5
+            
+            # Factor 3: Avoid middle seats if possible (unless specifically requested)
+            if seat_type == SeatType.MIDDLE and customer.seat_preference != SeatPreference.MIDDLE:
+                score -= 2
+            
+            # Factor 4: Prefer window/aisle seats
+            if seat_type in [SeatType.WINDOW, SeatType.AISLE]:
+                score += 1
+            
+            scored_seats.append((score, row, seat))
+        
+        # Sort by score (highest first) and return the best seat
+        scored_seats.sort(key=lambda x: x[0], reverse=True)
+        return scored_seats[0][1], scored_seats[0][2]
     
     def get_seat_info(self, row: int, seat: int) -> Dict:
         """Get detailed information about a specific seat"""
