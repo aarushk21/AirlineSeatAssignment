@@ -44,7 +44,7 @@ def simple_demo():
     result = engine.assign_seats("custom_airline_sort")
     
     if result["success"]:
-        print("✅ Assignment successful!")
+        print("Assignment successful!")
         print(f"Occupancy rate: {result['occupancy_rate']:.1%}")
         
         # Show final seat map
@@ -53,10 +53,10 @@ def simple_demo():
         # Show assignment details
         print("\nAssignment Details:")
         for log in engine.assignment_log:
-            status = "✓" if log["preference_met"] else "✗"
-            print(f"  {log['name']} → Row {log['row']}, Seat {log['seat']} ({log['seat_type']}) {status}")
+            status = "YES" if log["preference_met"] else "NO"
+            print(f"  {log['name']} - Row {log['row']}, Seat {log['seat']} ({log['seat_type']}) {status}")
     else:
-        print("❌ Assignment failed!")
+        print("Assignment failed!")
 
 if __name__ == "__main__":
     simple_demo()

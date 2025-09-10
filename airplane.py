@@ -183,6 +183,98 @@ class Airplane:
         
         return True
     
+    def assign_group_seats_with_preferences(self, group_customers: List[Customer]) -> bool:
+        """Assign seats for a group with preference optimization"""
+        if not group_customers:
+            return False
+        
+        group_size = len(group_customers)
+        
+        # Strategy 1: Try to find consecutive seats that satisfy as many preferences as possible
+        best_assignment = None
+        best_score = -1
+        
+        for row in range(self.rows):
+            for start_seat in range(self.seats_per_row - group_size + 1):
+                # Check if all seats in this range are available
+                if all(self.seat_matrix[row, start_seat + i] == 0 for i in range(group_size)):
+                    # Calculate preference satisfaction score for this assignment
+                    score = 0
+                    temp_assignments = []
+                    
+                    for i, customer in enumerate(group_customers):
+                        seat_pos = start_seat + i
+                        seat_type = self.seat_types[row, seat_pos]
+                        
+                        # Check preference match
+                        if self._matches_preference(row, seat_pos, customer.seat_preference):
+                            score += 10  # Perfect match
+                        else:
+                            # Check if it's an alternative preference
+                            alt_prefs = self._get_alternative_preferences(customer.seat_preference)
+                            if any(self._matches_preference(row, seat_pos, alt_pref) for alt_pref in alt_prefs[:2]):
+                                score += 5  # Good alternative
+                            else:
+                                score += 1  # At least assigned
+                        
+                        temp_assignments.append((customer, row, seat_pos))
+                    
+                    if score > best_score:
+                        best_score = score
+                        best_assignment = temp_assignments
+        
+        # If we found a good assignment, use it
+        if best_assignment:
+            for customer, row, seat in best_assignment:
+                self.assign_seat(customer, row, seat)
+            return True
+        
+        # Strategy 2: Try to find seats in adjacent rows with preference optimization
+        if group_size > 2:
+            for start_row in range(self.rows - 1):
+                for start_seat in range(self.seats_per_row):
+                    score = 0
+                    temp_assignments = []
+                    assigned_count = 0
+                    
+                    for i, customer in enumerate(group_customers):
+                        row = start_row + (i // 2)
+                        seat = start_seat + (i % 2)
+                        
+                        if (row < self.rows and seat < self.seats_per_row and 
+                            self.seat_matrix[row, seat] == 0):
+                            
+                            # Calculate preference score
+                            if self._matches_preference(row, seat, customer.seat_preference):
+                                score += 10
+                            else:
+                                alt_prefs = self._get_alternative_preferences(customer.seat_preference)
+                                if any(self._matches_preference(row, seat, alt_pref) for alt_pref in alt_prefs[:2]):
+                                    score += 5
+                                else:
+                                    score += 1
+                            
+                            temp_assignments.append((customer, row, seat))
+                            assigned_count += 1
+                        else:
+                            break
+                    
+                    if assigned_count == group_size and score > best_score:
+                        best_score = score
+                        best_assignment = temp_assignments
+        
+        # If we found a good assignment, use it
+        if best_assignment:
+            for customer, row, seat in best_assignment:
+                self.assign_seat(customer, row, seat)
+            return True
+        
+        # Strategy 3: Fall back to individual assignment with preferences
+        for customer in group_customers:
+            self._assign_individual_seat(customer)
+        
+        return True
+    
     def _assign_individual_seat(self, customer: Customer) -> bool:
         """Assign a single seat to a customer based on their preferences"""
         # Strategy 1: Try to find a seat matching their exact preference
@@ -235,27 +327,47 @@ class Airplane:
         for row, seat in available_seats:
             score = 0
             
-            # Factor 1: Row preference (prefer front rows)
-            score += (self.rows - row) * 2
+            # Factor 1: Row preference (prefer front rows) - increased weight
+            score += (self.rows - row) * 3
             
-            # Factor 2: Seat type preference
+            # Factor 2: Seat type preference - increased weight
             seat_type = self.seat_types[row, seat]
             if customer.seat_preference != SeatPreference.NO_PREFERENCE:
                 if self._matches_preference(row, seat, customer.seat_preference):
-                    score += 10
+                    score += 20  # Perfect match - much higher weight
                 else:
                     # Check if it's an alternative preference
                     alt_prefs = self._get_alternative_preferences(customer.seat_preference)
-                    if any(self._matches_preference(row, seat, alt_pref) for alt_pref in alt_prefs[:2]):
-                        score += 5
+                    if any(self._matches_preference(row, seat, alt_pref) for alt_pref in alt_prefs[:1]):
+                        score += 10  # First alternative - good weight
+                    elif any(self._matches_preference(row, seat, alt_pref) for alt_pref in alt_prefs[1:2]):
+                        score += 5   # Second alternative - moderate weight
+                    else:
+                        score += 1   # No match - minimal weight
             
             # Factor 3: Avoid middle seats if possible (unless specifically requested)
             if seat_type == SeatType.MIDDLE and customer.seat_preference != SeatPreference.MIDDLE:
-                score -= 2
+                score -= 3  # Increased penalty
             
-            # Factor 4: Prefer window/aisle seats
+            # Factor 4: Prefer window/aisle seats over middle
             if seat_type in [SeatType.WINDOW, SeatType.AISLE]:
-                score += 1
+                score += 2  # Increased bonus
+            
+            # Factor 5: Prefer seats closer to the front of the plane
+            if row < self.rows // 2:  # Front half of plane
+                score += 3
+            
+            # Factor 6: Consider seat availability in the row (prefer rows with more available seats)
+            row_availability = sum(1 for s in range(self.seats_per_row) if self.seat_matrix[row, s] == 0)
+            score += row_availability * 0.5  # Slight bonus for more available seats in row
+            
+            # Factor 7: Prefer seats that don't break up potential groups
+            # Check if this seat would break up a potential group assignment
+            if seat > 0 and seat < self.seats_per_row - 1:  # Not at edges
+                left_empty = self.seat_matrix[row, seat - 1] == 0
+                right_empty = self.seat_matrix[row, seat + 1] == 0
+                if left_empty and right_empty:
+                    score += 1  # Bonus for not breaking up potential groups
             
             scored_seats.append((score, row, seat))
         
